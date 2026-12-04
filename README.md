@@ -1,6 +1,6 @@
 # Qwivaro AI Assistant
 
-A Gradio-based ERP documentation assistant. It synchronises source files from Google Drive, extracts and indexes PDF/DOCX/TXT content locally, retrieves relevant sections for chat, and generates document-specific FAQs with Cloudflare Workers AI.
+A Gradio-based ERP documentation assistant. It synchronises source files from Google Drive, extracts and indexes PDF/DOCX/TXT content locally, retrieves relevant sections for chat, and generates document-specific FAQs with Cloudflare Workers AI. The default model is Google's Gemma 4 26B A4B (`@cf/google/gemma-4-26b-a4b-it`), with automatic fallback when a configured model is deprecated.
 
 ## What the chat screen includes
 
@@ -37,7 +37,8 @@ Set these values in Render Environment or Hugging Face Space Variables/Secrets:
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | For Drive sync | Full service-account JSON, stored as a secret |
 | `CLOUDFLARE_ACCOUNT_ID` | For AI answers and FAQ generation | Cloudflare account ID |
 | `CLOUDFLARE_API_TOKEN` | For AI answers and FAQ generation | Workers AI API token |
-| `CLOUDFLARE_MODEL` | No | Defaults to `@cf/meta/llama-3.2-1b-instruct` |
+| `CLOUDFLARE_MODEL` | No | Defaults to `@cf/google/gemma-4-26b-a4b-it` |
+| `CLOUDFLARE_FALLBACK_MODEL` | No | Defaults to `@cf/google/gemma-4-26b-a4b-it`; used automatically if the configured model returns HTTP 410 |
 | `DATA_DIR` | No | Local data folder; defaults to `./data` |
 | `MAX_FILE_MB` | No | Upload size limit; defaults to 25 MB |
 | `RETRIEVAL_TOP_K` | No | Retrieved sections per question; defaults to 7 |
@@ -47,6 +48,8 @@ Set these values in Render Environment or Hugging Face Space Variables/Secrets:
 | `FAQ_COUNT` | No | Number of FAQs requested per PDF; defaults to 6 |
 
 Keep the Google service-account JSON and Cloudflare token in the hosting provider's secret store. Never commit credentials to Git.
+
+**Cloudflare model note:** Cloudflare deprecated `@cf/meta/llama-3.2-1b-instruct` on November 20, 2026; it returns HTTP 410. The app automatically maps that legacy setting to Gemma 4 and retries the fallback on HTTP 410 for other configured models. In Render → Environment, set both `CLOUDFLARE_MODEL` and `CLOUDFLARE_FALLBACK_MODEL` to `@cf/google/gemma-4-26b-a4b-it`, then redeploy. The selected model's pricing and account access are controlled by Cloudflare.
 
 ## Google Drive setup
 
