@@ -851,8 +851,15 @@ def _select_document(filename):
     return filename, _faq_markdown(filename, faqs), f"Selected **{filename}**. FAQ generation did not complete; check the AI service and retry.", []
 
 
-def _faq_question(question, filename):
-    return question
+def _faq_chat_callback(question):
+    """Return a zero-argument-question callback that asks Qwivaro from the selected PDF."""
+    def callback(history, document):
+        answer = _chat(question, history, document)
+        updated = list(history or [])
+        updated.append({"role": "user", "content": question})
+        updated.append({"role": "assistant", "content": answer})
+        return updated, ""
+    return callback
 
 
 def _documents_table_rows():
@@ -942,9 +949,10 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
                         for item in items:
                             question = item.get("question", "")
                             gr.Button(question, variant="secondary", size="sm").click(
-                                fn=lambda value=question: value,
-                                inputs=[],
-                                outputs=[message_box]
+                                fn=_faq_chat_callback(question),
+                                inputs=[chatbot, selected_document],
+                                outputs=[chatbot, message_box],
+                                show_progress="full"
                             )
                 selection_status = gr.Markdown("")
             with gr.Group(elem_id="qwivaro-chat"):
