@@ -874,6 +874,10 @@ def _documents_table_rows():
     return [[row["Filename"], row["Size (KB)"], row["Status"]] for row in _documents_table()]
 
 
+def _delete_dropdown_update(records):
+    return gr.Dropdown(choices=[item["Filename"] for item in records], value=None)
+
+
 def admin_upload(files, progress=gr.Progress(track_tqdm=True)):
     message, _ = _save_uploaded(files, progress=progress)
     records = _documents_table()
@@ -1042,18 +1046,30 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
         inputs=[upload_input],
         outputs=[upload_status, admin_documents, documents_state],
         show_progress="full"
-    ).then(lambda: None, outputs=[upload_input])
+    ).then(lambda: None, outputs=[upload_input]).then(
+        _delete_dropdown_update,
+        inputs=[documents_state],
+        outputs=[delete_name]
+    )
     refresh_button.click(
         admin_refresh,
         inputs=[],
         outputs=[upload_status, admin_documents, documents_state],
         show_progress="full"
+    ).then(
+        _delete_dropdown_update,
+        inputs=[documents_state],
+        outputs=[delete_name]
     )
     demo.load(
         admin_refresh,
         inputs=[],
         outputs=[upload_status, admin_documents, documents_state],
         show_progress="full"
+    ).then(
+        _delete_dropdown_update,
+        inputs=[documents_state],
+        outputs=[delete_name]
     )
     delete_button.click(
         admin_delete,
@@ -1061,7 +1077,7 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
         outputs=[upload_status, admin_documents, documents_state, selected_document, faq_section, faq_state],
         show_progress="full"
     ).then(
-        lambda records: gr.Dropdown(choices=[item["Filename"] for item in records], value=None),
+        _delete_dropdown_update,
         inputs=[documents_state],
         outputs=[delete_name]
     )
