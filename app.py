@@ -19,6 +19,7 @@ DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
 DOCS_DIR = DATA_DIR / "documents"
 CHUNKS_PATH = DATA_DIR / "chunks.json"
 MANIFEST_PATH = DATA_DIR / "manifest.json"
+DRIVE_STATE_PATH = DATA_DIR / "drive_sync_state.json"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DOCS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -189,7 +190,7 @@ def _safe_local_name(name):
     return Path(str(name).replace("\\", "/")).name
 
 
-def _sync_from_drive():
+def _sync_from_drive(progress=None):
     """Restore metadata and every supported PDF/DOCX/TXT anywhere under Drive folder."""
     global _drive_last_error
     _drive_last_error = ""
@@ -230,21 +231,58 @@ def _sync_from_drive():
         if previous is None or app_copy:
             source_files[original_name] = item
 
+    try:
+        sync_state = json.loads(DRIVE_STATE_PATH.read_text(encoding="utf-8"))
+        if not isinstance(sync_state, dict):
+            sync_state = {}
+    except Exception:
+        sync_state = {}
+
     changed = False
-    for original_name, item in source_files.items():
+    total_sources = max(1, len(source_files))
+    for index, (original_name, item) in enumerate(source_files.items(), start=1):
         safe_name = _safe_local_name(original_name)
         destination = DOCS_DIR / safe_name
         remote_size = int(item.get("size") or 0)
-        if destination.exists() and remote_size and destination.stat().st_size == remote_size:
+        remote_modified = item.get("modifiedTime") or ""
+        previous = sync_state.get(original_name, {})
+        remote_version_changed = (
+            previous.get("id") != item.get("id")
+            or previous.get("modifiedTime") != remote_modified
+            or int(previous.get("size") or 0) != remote_size
+        )
+        needs_download = (
+            not destination.exists()
+            or (remote_size and destination.stat().st_size != remote_size)
+            or remote_version_changed
+        )
+        if progress is not None:
+            progress(
+                0.02 + 0.22 * index / total_sources,
+                desc=f"Checking Drive document {index}/{len(source_files)}: {safe_name}"
+            )
+        if not needs_download:
             continue
         try:
             _drive_download(item["id"], destination)
+            sync_state[original_name] = {
+                "id": item.get("id"),
+                "modifiedTime": remote_modified,
+                "size": remote_size
+            }
             changed = True
-            print(f"Restored existing Drive document: {safe_name}")
+            print(f"Restored/updated Drive document: {safe_name}")
         except Exception as exc:
             message = f"Could not download '{safe_name}' from Drive: {exc}"
             _drive_last_error = (_drive_last_error + " " + message).strip()
             print(message)
+
+    try:
+        temporary = DRIVE_STATE_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps(sync_state, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(DRIVE_STATE_PATH)
+    except Exception as exc:
+        print(f"Could not save Drive sync state: {exc}")
     return changed
 
 
@@ -690,7 +728,7 @@ def _delete_document(filename):
 
 def _refresh_from_drive(progress=None):
     with _lock:
-        _sync_from_drive()
+        _sync_from_drive(progress=progress)
         sync_error = _drive_last_error
         _load_manifest()
         # Always rebuild after sync so previously saved but stale/incomplete indexes are repaired.
