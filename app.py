@@ -409,6 +409,12 @@ def _build_index(progress=None):
         if p.is_file() and p.suffix.lower() in ALLOWED_EXTENSIONS
     ]
     all_chunks, manifest_files = [], []
+    try:
+        drive_sync_state = json.loads(DRIVE_STATE_PATH.read_text(encoding="utf-8"))
+        if not isinstance(drive_sync_state, dict):
+            drive_sync_state = {}
+    except Exception:
+        drive_sync_state = {}
     total = max(1, len(paths))
     if progress is not None:
         progress(0.26, desc=f"Reading text from {len(paths)} document(s)...")
@@ -424,14 +430,20 @@ def _build_index(progress=None):
                     "source": path.name, "chunk_id": number, "text": part,
                     "tokens": _words(part)
                 })
+            drive_meta = drive_sync_state.get(path.name, {})
             manifest_files.append({
                 "name": path.name, "status": "Indexed", "chunks": len(parts),
-                "size_bytes": path.stat().st_size
+                "size_bytes": path.stat().st_size,
+                "drive_file_id": drive_meta.get("id"),
+                "drive_modified_time": drive_meta.get("modifiedTime")
             })
         except Exception as exc:
+            drive_meta = drive_sync_state.get(path.name, {})
             manifest_files.append({
                 "name": path.name, "status": f"Error: {exc}", "chunks": 0,
-                "size_bytes": path.stat().st_size
+                "size_bytes": path.stat().st_size,
+                "drive_file_id": drive_meta.get("id"),
+                "drive_modified_time": drive_meta.get("modifiedTime")
             })
         if progress is not None:
             progress(0.26 + 0.56 * i / total, desc=f"Indexing {i}/{len(paths)}: {path.name}")
@@ -758,8 +770,6 @@ def _load_chunks():
 
 
 def _index_needs_rebuild(drive_changed=False):
-    if drive_changed:
-        return True
     if not CHUNKS_PATH.exists() or not MANIFEST_PATH.exists():
         return any(
             p.is_file() and p.suffix.lower() in ALLOWED_EXTENSIONS
@@ -775,9 +785,22 @@ def _index_needs_rebuild(drive_changed=False):
     }
     if set(local_files) != set(manifest_by_name):
         return True
+    try:
+        drive_sync_state = json.loads(DRIVE_STATE_PATH.read_text(encoding="utf-8"))
+        if not isinstance(drive_sync_state, dict):
+            drive_sync_state = {}
+    except Exception:
+        drive_sync_state = {}
     for name, path in local_files.items():
-        if manifest_by_name[name].get("size_bytes") != path.stat().st_size:
+        row = manifest_by_name[name]
+        if row.get("size_bytes") != path.stat().st_size:
             return True
+        current_drive = drive_sync_state.get(name)
+        if current_drive:
+            if row.get("drive_file_id") != current_drive.get("id"):
+                return True
+            if row.get("drive_modified_time") != current_drive.get("modifiedTime"):
+                return True
     return False
 
 
@@ -787,7 +810,7 @@ def _refresh_from_drive(progress=None):
         sync_error = _drive_last_error
         _load_manifest()
         _load_chunks()
-        if _index_needs_rebuild(drive_changed=drive_changed):
+        if _index_needs_rebuild():
             _build_index(progress=progress)
             index_action = "Rebuilt the document index"
         else:
@@ -808,6 +831,10 @@ def _initialise():
     with _lock:
         _load_manifest()
         _load_chunks()
+
+
+def _clear_document_selection():
+    return "", "### FAQs\nSelect a PDF from the list to generate document-specific questions and answers.", "", []
 
 
 def _chat(message, history, selected_document):
@@ -898,6 +925,11 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
                                     show_progress="full"
                                 )
                                 gr.Markdown(f"<span style='font-size:12px;color:#777'>{html.escape(status)}</span>")
+                gr.Button("Search all documents", variant="secondary", size="sm").click(
+                    _clear_document_selection,
+                    inputs=[],
+                    outputs=[selected_document, faq_section, selection_status, faq_state]
+                )
         with gr.Column(scale=3, min_width=480):
             with gr.Group(elem_classes=["qw-faq"]):
                 faq_section = gr.Markdown(
