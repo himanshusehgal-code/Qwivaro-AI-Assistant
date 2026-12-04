@@ -5,7 +5,7 @@ A Gradio-based ERP documentation assistant. It synchronises source files from Go
 ## What the chat screen includes
 
 - **PDF library:** clickable PDF names in the left panel.
-- **Document FAQs:** selecting a PDF generates practical question-and-answer pairs from that document. The FAQ questions are clickable and place the question in the chat composer.
+- **Document FAQs:** selecting a PDF generates practical question-and-answer pairs from that document. The FAQ questions are clickable and submit the question directly to the chatbot.
 - **Chat:** questions are answered from all indexed documents, or restricted to the selected PDF when one is selected.
 - **Admin accordion:** upload files, synchronise Google Drive, inspect per-file indexing status, and delete documents.
 - **Source attribution:** answers include filenames; extracted PDF content retains page markers where available.
