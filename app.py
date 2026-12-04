@@ -775,6 +775,14 @@ def _index_needs_rebuild(drive_changed=False):
             p.is_file() and p.suffix.lower() in ALLOWED_EXTENSIONS
             for p in DOCS_DIR.iterdir()
         )
+    expected_chunk_count = _manifest.get("chunk_count")
+    if expected_chunk_count is not None and expected_chunk_count != len(_chunks):
+        return True
+    if not _chunks and any(
+        row.get("status") == "Indexed" and int(row.get("chunks") or 0) > 0
+        for row in _manifest.get("files", [])
+    ):
+        return True
     manifest_by_name = {
         row.get("name"): row for row in _manifest.get("files", [])
         if row.get("name")
