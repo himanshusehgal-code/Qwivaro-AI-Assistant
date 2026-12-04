@@ -701,7 +701,7 @@ def _refresh_from_drive(progress=None):
         )
         if sync_error:
             message += "\nDrive warning: " + sync_error
-    return _documents_table(), message
+    return _documents_table_rows(), _documents_table(), message
 
 
 def _initialise():
@@ -746,22 +746,28 @@ def _chat(message, history, selected_document):
 def _select_document(filename):
     faqs = _generate_faqs(filename)
     if faqs:
-        return filename, _faq_markdown(filename, faqs), f"Selected **{filename}** · {len(faqs)} FAQs generated."
-    return filename, _faq_markdown(filename, faqs), f"Selected **{filename}**. FAQ generation did not complete; check the AI service and retry."
+        return filename, _faq_markdown(filename, faqs), f"Selected **{filename}** · {len(faqs)} FAQs generated.", faqs
+    return filename, _faq_markdown(filename, faqs), f"Selected **{filename}**. FAQ generation did not complete; check the AI service and retry.", []
 
 
 def _faq_question(question, filename):
     return question
 
 
+def _documents_table_rows():
+    return [[row["Filename"], row["Size (KB)"], row["Status"]] for row in _documents_table()]
+
+
 def admin_upload(files, progress=gr.Progress(track_tqdm=True)):
     message, _ = _save_uploaded(files, progress=progress)
-    return message, _documents_table(), _documents_table()
+    records = _documents_table()
+    return message, _documents_table_rows(), records
 
 
 def admin_delete(filename):
     message, _ = _delete_document(filename)
-    return message, _documents_table(), _documents_table(), None, "### Select a PDF to see its FAQs."
+    records = _documents_table()
+    return message, _documents_table_rows(), records, None, "### Select a PDF to see its FAQs.", []
 
 
 def admin_refresh(progress=gr.Progress(track_tqdm=True)):
@@ -793,6 +799,7 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
     )
     selected_document = gr.State("")
     documents_state = gr.State(_documents_table())
+    faq_state = gr.State([])
     with gr.Row(equal_height=False):
         with gr.Column(scale=1, min_width=260):
             with gr.Group(elem_classes=["qw-panel"]):
@@ -813,7 +820,7 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
                                 doc_button.click(
                                     fn=lambda name=filename: _select_document(name),
                                     inputs=[],
-                                    outputs=[selected_document, faq_section, selection_status],
+                                    outputs=[selected_document, faq_section, selection_status, faq_state],
                                     show_progress="full"
                                 )
                                 gr.Markdown(f"<span style='font-size:12px;color:#777'>{html.escape(status)}</span>")
@@ -822,6 +829,17 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
                 faq_section = gr.Markdown(
                     "### FAQs\nSelect a PDF from the list to automatically generate questions and answers."
                 )
+                @gr.render(inputs=faq_state)
+                def render_faq_question_buttons(items):
+                    if items:
+                        gr.Markdown("**Click a question to place it in the chat box:**")
+                        for item in items:
+                            question = item.get("question", "")
+                            gr.Button(question, variant="secondary", size="sm").click(
+                                fn=lambda value=question: value,
+                                inputs=[],
+                                outputs=[message_box]
+                            )
                 selection_status = gr.Markdown("")
             with gr.Group(elem_id="qwivaro-chat"):
                 gr.Markdown("### Chat with Qwivaro")
@@ -865,7 +883,7 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
         admin_documents = gr.Dataframe(
             headers=["Filename", "Size (KB)", "Status"],
             datatype=["str", "number", "str"],
-            value=_documents_table(),
+            value=_documents_table_rows(),
             interactive=False,
             wrap=True
         )
@@ -912,7 +930,7 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
     delete_button.click(
         admin_delete,
         inputs=[delete_name],
-        outputs=[upload_status, admin_documents, documents_state, selected_document, faq_section],
+        outputs=[upload_status, admin_documents, documents_state, selected_document, faq_section, faq_state],
         show_progress="full"
     ).then(
         lambda records: gr.Dropdown(choices=[item["Filename"] for item in records], value=None),
