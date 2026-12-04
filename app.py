@@ -887,7 +887,11 @@ def admin_upload(files, progress=gr.Progress(track_tqdm=True)):
 def admin_delete(filename):
     message, _ = _delete_document(filename)
     records = _documents_table()
-    return message, _documents_table_rows(), records, None, "### Select a PDF to see its FAQs.", []
+    return (
+        message, _documents_table_rows(), records, None,
+        "### FAQs\nSelect a PDF from the list to generate document-specific questions and answers.",
+        "", []
+    )
 
 
 def admin_refresh(progress=gr.Progress(track_tqdm=True)):
@@ -920,6 +924,10 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
     selected_document = gr.State("")
     documents_state = gr.State(_documents_table())
     faq_state = gr.State([])
+    faq_markdown_state = gr.State(
+        "### FAQs\nSelect a PDF from the list to automatically generate questions and answers."
+    )
+    selection_status_state = gr.State("")
     with gr.Row(equal_height=False):
         with gr.Column(scale=1, min_width=260):
             with gr.Group(elem_classes=["qw-panel"]):
@@ -940,20 +948,26 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
                                 doc_button.click(
                                     fn=lambda name=filename: _select_document(name),
                                     inputs=[],
-                                    outputs=[selected_document, faq_section, selection_status, faq_state],
+                                    outputs=[selected_document, faq_markdown_state, selection_status_state, faq_state],
                                     show_progress="full"
                                 )
                                 gr.Markdown(f"<span style='font-size:12px;color:#777'>{html.escape(status)}</span>")
                 gr.Button("Search all documents", variant="secondary", size="sm").click(
                     _clear_document_selection,
                     inputs=[],
-                    outputs=[selected_document, faq_section, selection_status, faq_state]
+                    outputs=[selected_document, faq_markdown_state, selection_status_state, faq_state]
                 )
         with gr.Column(scale=3, min_width=480):
             with gr.Group(elem_classes=["qw-faq"]):
-                faq_section = gr.Markdown(
-                    "### FAQs\nSelect a PDF from the list to automatically generate questions and answers."
-                )
+                @gr.render(inputs=faq_markdown_state)
+                def render_faq_markdown(markdown):
+                    gr.Markdown(markdown)
+
+                @gr.render(inputs=selection_status_state)
+                def render_selection_status(markdown):
+                    if markdown:
+                        gr.Markdown(markdown)
+
                 @gr.render(inputs=faq_state)
                 def render_faq_question_buttons(items):
                     if items:
@@ -966,7 +980,6 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
                                 outputs=[chatbot, message_box],
                                 show_progress="full"
                             )
-                selection_status = gr.Markdown("")
             with gr.Group(elem_id="qwivaro-chat"):
                 gr.Markdown("### Chat with Qwivaro")
                 chatbot = gr.Chatbot(height=390, label="Conversation", type="messages")
@@ -1074,7 +1087,10 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
     delete_button.click(
         admin_delete,
         inputs=[delete_name],
-        outputs=[upload_status, admin_documents, documents_state, selected_document, faq_section, faq_state],
+        outputs=[
+            upload_status, admin_documents, documents_state, selected_document,
+            faq_markdown_state, selection_status_state, faq_state
+        ],
         show_progress="full"
     ).then(
         _delete_dropdown_update,
