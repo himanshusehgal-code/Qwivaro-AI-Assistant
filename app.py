@@ -771,10 +771,10 @@ def admin_delete(filename):
 
 
 def admin_refresh(progress=gr.Progress(track_tqdm=True)):
-    records, message = _refresh_from_drive(progress=progress)
+    rows, records, message = _refresh_from_drive(progress=progress)
     if progress is not None:
         progress(1.0, desc="Drive sync complete.")
-    return message, records, records
+    return message, rows, records
 
 
 _initialise()
