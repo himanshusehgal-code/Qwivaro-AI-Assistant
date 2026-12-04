@@ -1,92 +1,103 @@
-# Qwivaro AI Assistant — Free/Open-Source Starter
+# Qwivaro AI Assistant
 
-A document-grounded ERP assistant built with Python, Qwen, Gradio, Sentence Transformers and FAISS.
+A Gradio-based ERP documentation assistant. It synchronises source files from Google Drive, extracts and indexes PDF/DOCX/TXT content locally, retrieves relevant sections for chat, and generates document-specific FAQs with Cloudflare Workers AI. The default model is Google's Gemma 4 26B A4B (`@cf/google/gemma-4-26b-a4b-it`), with automatic fallback when a configured model is deprecated.
 
-## Features
+## What the chat screen includes
 
-- Chat interface for ERP manuals.
-- Admin tab to add PDF, DOCX and TXT documents.
-- Semantic retrieval with source filenames.
-- Delete a document and rebuild the index.
-- Google Drive persistence for source files, FAISS index, chunks and manifest.
-- Local-storage fallback for development.
+- **PDF library:** clickable PDF names in the left panel.
+- **Document FAQs:** selecting a PDF generates practical question-and-answer pairs from that document. The FAQ questions are clickable and submit the question directly to the chatbot.
+- **Chat:** questions are answered from all indexed documents, or restricted to the selected PDF when one is selected.
+- **Admin accordion:** upload files, synchronise Google Drive, inspect per-file indexing status, and delete documents.
+- **Source attribution:** answers include filenames; extracted PDF content retains page markers where available.
 
-> This is a starter project, not a secured production ERP application. Add authentication/access controls before publishing the Admin tab publicly. Do not upload confidential company documents until you have reviewed access and storage permissions.
+## PDF ingestion and recovery
 
-## 1. Run in Google Colab
+At startup the app synchronises the configured Drive folder (including nested folders), restores the saved metadata, downloads missing or changed source files, and checks whether the local chunk index is missing or incomplete. When a rebuild is required, it re-extracts the available files rather than trusting a stale index.
 
-1. Open a new Colab notebook.
-2. Upload/extract this project ZIP, or copy `app.py` and `requirements.txt` into the notebook environment.
-3. Install dependencies:
+Supported formats are PDF, DOCX and TXT. Text-based PDFs use pypdf. Pages with little or no selectable text can fall back to OCR.
 
-```python
-!pip install -r requirements.txt
-```
+### OCR requirements
 
-4. For Google Drive persistence in Colab, the simplest development option is to mount Drive and set `DATA_DIR` to a folder in your Drive **before** importing/running the app. Example:
+OCR is enabled by default. It requires **both** Python libraries and operating-system tools:
 
-```python
-from google.colab import drive
-drive.mount('/content/drive')
-import os
-os.environ["DATA_DIR"] = "/content/drive/MyDrive/QwivaroAI/data"
-```
+- Python: `pytesseract` and `pdf2image` (included in `requirements.txt`)
+- Linux: Tesseract OCR and Poppler (provided by the included `Dockerfile` and Hugging Face `packages.txt`)
 
-5. Run:
+The default OCR language is English. Configure `OCR_LANGUAGE` for the installed Tesseract language pack, for example `eng` or `eng+hin`. Hindi OCR requires the Hindi Tesseract language data to be installed in the runtime image. Scanned documents can take materially longer to process than text-based PDFs.
 
-```python
-!python app.py
-```
+The app reports per-document indexing errors rather than silently treating unreadable files as indexed. Password-protected, corrupt, unsupported, or image-only files without working OCR cannot be guaranteed to index.
 
-Colab runtimes are temporary. Mounting Drive preserves files, but does not make Colab a reliable permanent public server. If you use the app in Colab, access the Gradio interface through the URL printed by Gradio; this starter defaults to `share=False`, so for temporary Colab access you can change the launch line to `share=True`. A temporary share URL is not production hosting.
+## Configuration
 
-## 2. Google Drive persistence for hosted deployment
+Set these values in Render Environment or Hugging Face Space Variables/Secrets:
 
-For deployment outside Colab, this project uses the Google Drive API with a Google Cloud service account. This avoids asking the end user to upload all old documents after a restart.
+| Variable | Required | Description |
+|---|---:|---|
+| `GOOGLE_DRIVE_FOLDER_ID` | For Drive sync | ID of the parent knowledge-base folder |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | For Drive sync | Full service-account JSON, stored as a secret |
+| `CLOUDFLARE_ACCOUNT_ID` | For AI answers and FAQ generation | Cloudflare account ID |
+| `CLOUDFLARE_API_TOKEN` | For AI answers and FAQ generation | Workers AI API token |
+| `CLOUDFLARE_MODEL` | No | Defaults to `@cf/google/gemma-4-26b-a4b-it` |
+| `CLOUDFLARE_FALLBACK_MODEL` | No | Defaults to `@cf/google/gemma-4-26b-a4b-it`; used automatically if the configured model returns HTTP 410 |
+| `DATA_DIR` | No | Local data folder; defaults to `./data` |
+| `MAX_FILE_MB` | No | Upload size limit; defaults to 25 MB |
+| `RETRIEVAL_TOP_K` | No | Retrieved sections per question; defaults to 7 |
+| `OCR_ENABLED` | No | Defaults to `true` |
+| `OCR_LANGUAGE` | No | Defaults to `eng` |
+| `OCR_DPI` | No | Defaults to `180` |
+| `FAQ_COUNT` | No | Number of FAQs requested per PDF; defaults to 6 |
 
-1. Create a Google Cloud project and enable **Google Drive API**.
+Keep the Google service-account JSON and Cloudflare token in the hosting provider's secret store. Never commit credentials to Git.
+
+**Cloudflare model note:** Cloudflare deprecated `@cf/meta/llama-3.2-1b-instruct` on November 20, 2026; it returns HTTP 410. The app automatically maps that legacy setting to Gemma 4 and retries the fallback on HTTP 410 for other configured models. In Render → Environment, set both `CLOUDFLARE_MODEL` and `CLOUDFLARE_FALLBACK_MODEL` to `@cf/google/gemma-4-26b-a4b-it`, then redeploy. The selected model's pricing and account access are controlled by Cloudflare.
+
+## Google Drive setup
+
+1. Enable the Google Drive API in the Google Cloud project.
 2. Create a service account and generate a JSON key.
-3. Create a folder in Google Drive for the knowledge base.
+3. Create a Drive folder for the knowledge base.
 4. Share that folder with the service account's `client_email` as **Editor**.
-5. Copy the folder ID from its URL.
-6. In your hosting provider's secret/environment-variable settings, set:
-   - `GOOGLE_DRIVE_FOLDER_ID` = the Drive folder ID
-   - `GOOGLE_SERVICE_ACCOUNT_JSON` = the full contents of the service-account JSON key as one secret value
-7. Deploy `app.py` with the requirements in `requirements.txt`.
+5. Put the folder ID and full JSON key in the host environment variables above.
+6. Deploy the application.
 
-The app stores originals in Drive with names prefixed `doc__` and keeps `qwivaro_faiss.index`, `qwivaro_chunks.json`, and `qwivaro_manifest.json` in the same folder. Do not commit the service-account JSON key to GitHub/Bitbucket.
+The Drive sync searches the configured parent folder and descendants. It imports supported PDF, DOCX and TXT files, including documents that were already in Drive before the app was connected. App-uploaded documents are saved with a `doc__` prefix, and the chunk/manifest JSON files are saved in the parent folder.
 
-**Google Drive API note:** Drive storage itself has no per-request API charge for ordinary use, but Google quotas and account storage limits apply. Google Cloud may ask you to configure billing for some project services even though this app does not call a paid LLM API.
+Avoid storing multiple different documents with the exact same filename in separate nested folders: the local index uses filenames as document identifiers and same-name files may collide. Use unique filenames for reliable document-level selection and citations.
 
-## 3. Deploy on Hugging Face Spaces (free-tier availability/limits apply)
+## Deploy
 
-1. Create a Gradio Space at https://huggingface.co/new-space and choose Gradio.
-2. Upload `app.py` and `requirements.txt` (and this README if desired).
-3. In Space Settings → Variables and secrets, add `GOOGLE_DRIVE_FOLDER_ID` and secret `GOOGLE_SERVICE_ACCOUNT_JSON`.
-4. Space will install requirements and launch the Gradio app.
+### Docker / Render
 
-This model is loaded on the host at runtime. The `Qwen/Qwen2.5-1.5B-Instruct` model may be slow or may exceed memory limits on free CPU hardware. If it fails, use a smaller compatible model or a host with more RAM/GPU. Free hardware and storage quotas can change. Keep the Admin tab private or add authentication before using it with real documents.
+Use the repository's Docker runtime (select Docker as the Render service runtime). The Dockerfile installs Tesseract and Poppler, installs Python requirements, and starts `app.py` on the host-provided `PORT`.
 
-## 4. Model settings
+For persistent knowledge-base files across restarts, configure Google Drive as described above. The Drive folder is the durable source of truth; local `DATA_DIR` is a working cache.
 
-Defaults:
-- LLM: `Qwen/Qwen2.5-1.5B-Instruct`
-- Embeddings: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`
+### Hugging Face Spaces
 
-You can override them with `MODEL_NAME` and `EMBEDDING_MODEL` environment variables, but choose models compatible with the available memory.
+Create a Gradio Space and upload the repository files. The included `packages.txt` installs Tesseract and Poppler on supported Spaces builds. Add the Drive and Cloudflare values under Space Settings → Variables and secrets.
 
-## 5. How adding/deleting documents works
+### Local development
 
-- Upload: the original file is saved; the app extracts text and rebuilds the FAISS index using all current documents; the new index and metadata are synced to Drive.
-- Duplicate filename: skipped to avoid accidental replacement. Delete the old file before uploading a replacement.
-- Delete: removes the original from local storage and Drive, then rebuilds and saves the index.
-- Startup: the app downloads saved index/metadata and source documents from Drive.
+```bash
+python -m venv .venv
+# Windows: .venv\\Scripts\\activate
+# macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python app.py
+```
 
-## 6. Important limitations / security
+For local OCR, install Tesseract and Poppler separately and ensure their executables are on `PATH`.
 
-- The Admin tab is not password-protected in this starter. Do not deploy it publicly for real company use until you add authentication or restrict access.
-- The app retrieves document excerpts; it does not access live SQL Server or Google Sheets business data.
-- Scanned PDFs may need OCR; this version extracts selectable PDF text only.
-- FAISS search is in-memory during each running process. Drive files are the persistent copy.
-- Google Drive file permissions are controlled by the account/folder owner and service account sharing.
-- Do not use this starter for sensitive data without reviewing security, retention, backups and access control.
+## Retrieval and answer behavior
+
+The application uses lightweight BM25-style keyword ranking with a small ERP vocabulary expansion layer. It does not download large embedding models or require FAISS at startup. Cloudflare Workers AI is called only to generate the response or FAQs. The assistant is instructed to answer only from retrieved document excerpts and to say when the provided evidence is insufficient.
+
+This architecture reduces startup and memory cost, but semantic retrieval can still miss an answer phrased very differently from the manual. Review important operational answers against the original document.
+
+## Important security and operational notes
+
+- The Admin accordion is **not authenticated** in this starter. Restrict the app or implement authentication before exposing it publicly.
+- Only upload company documents when Drive folder permissions, service-account access, retention, and hosting access have been reviewed.
+- The app does not query live SQL Server, Google Sheets, or ERP transactions. It answers from the indexed document snapshot.
+- No app can promise a fixed indexing time for every PDF. Total processing time depends on page count, file size, OCR needs, host CPU/memory, and Drive/API availability.
+- AI responses and FAQ generation require configured Cloudflare Workers AI access and are subject to model availability and account limits.
