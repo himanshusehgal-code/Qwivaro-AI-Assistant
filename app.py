@@ -32,10 +32,29 @@ OCR_ENABLED = os.getenv("OCR_ENABLED", "true").lower() in {"1", "true", "yes", "
 OCR_LANGUAGE = os.getenv("OCR_LANGUAGE", "eng")
 OCR_DPI = int(os.getenv("OCR_DPI", "180"))
 FAQ_COUNT = int(os.getenv("FAQ_COUNT", "6"))
-CLOUDFLARE_MODEL = os.getenv("CLOUDFLARE_MODEL", "@cf/meta/llama-3.2-1b-instruct").strip()
+# Llama 3.2 1B was deprecated by Cloudflare on 2026-11-20 and now returns HTTP 410.
+# Use Gemma 4 26B A4B (4B active parameters) as the supported default and fallback.
+CLOUDFLARE_DEFAULT_MODEL = "@cf/google/gemma-4-26b-a4b-it"
+CLOUDFLARE_FALLBACK_MODEL = os.getenv(
+    "CLOUDFLARE_FALLBACK_MODEL", CLOUDFLARE_DEFAULT_MODEL
+).strip()
+CLOUDFLARE_MODEL = os.getenv("CLOUDFLARE_MODEL", CLOUDFLARE_DEFAULT_MODEL).strip()
 CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4/accounts"
+_DEPRECATED_CLOUDFLARE_MODELS = {
+    "@cf/meta/llama-3.2-1b-instruct",
+}
+_active_cloudflare_model = (
+    CLOUDFLARE_FALLBACK_MODEL
+    if CLOUDFLARE_MODEL in _DEPRECATED_CLOUDFLARE_MODELS
+    else CLOUDFLARE_MODEL
+)
+if CLOUDFLARE_MODEL in _DEPRECATED_CLOUDFLARE_MODELS:
+    print(
+        f"Configured Cloudflare model {CLOUDFLARE_MODEL} is deprecated; "
+        f"using {CLOUDFLARE_FALLBACK_MODEL} instead."
+    )
 _DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder"
 
 _lock = threading.RLock()
@@ -529,40 +548,122 @@ def _search_chunks(question: str, top_k: int = TOP_K, source: str | None = None)
     return [candidates[idx] for _, idx in ranked[:top_k]]
 
 
+def _cloudflare_error_message(response):
+    """Extract a safe provider error without exposing request URLs or credentials."""
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {}
+    errors = payload.get("errors") or []
+    if errors:
+        details = "; ".join(
+            str(item.get("message", "")).strip()
+            for item in errors if isinstance(item, dict) and item.get("message")
+        )
+        if details:
+            return details
+    return (response.text or "").strip()[:500] or f"HTTP {response.status_code}"
+
+
 def _cloudflare_generate(system_prompt: str, user_prompt: str, max_tokens=500):
+    global _active_cloudflare_model
     if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
         raise RuntimeError(
             "AI generation is not configured. Add CLOUDFLARE_ACCOUNT_ID and "
             "CLOUDFLARE_API_TOKEN in Render Environment."
         )
-    url = f"{CLOUDFLARE_API_BASE}/{CLOUDFLARE_ACCOUNT_ID}/ai/run/{CLOUDFLARE_MODEL}"
-    response = requests.post(
-        url,
-        headers={
-            "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
-            "Content-Type": "application/json"
-        },
-        json={
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            "max_tokens": max_tokens,
-            "temperature": 0.2
-        },
-        timeout=(10, 90)
-    )
-    if response.status_code == 429:
-        raise RuntimeError("Cloudflare Workers AI rate limit/capacity reached. Please retry later.")
-    if response.status_code in (401, 403):
-        raise RuntimeError("Cloudflare rejected the credentials or model access. Check Render secrets.")
-    response.raise_for_status()
-    data = response.json()
-    result = data.get("result") or {}
-    answer = result.get("response") or result.get("output_text")
-    if not answer:
-        raise RuntimeError(f"Cloudflare returned no answer. Response keys: {list(data.keys())}")
-    return answer.strip()
+
+    payload = {
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt}
+        ],
+        "max_tokens": max_tokens,
+        "temperature": 0.2
+    }
+
+    # If a model is retired while the service is running, retry once on the
+    # configured supported fallback and retain that model for later chat/FAQ calls.
+    models_to_try = [_active_cloudflare_model]
+    if _active_cloudflare_model != CLOUDFLARE_FALLBACK_MODEL:
+        models_to_try.append(CLOUDFLARE_FALLBACK_MODEL)
+
+    for model_index, model_id in enumerate(models_to_try):
+        url = (
+            f"{CLOUDFLARE_API_BASE}/{CLOUDFLARE_ACCOUNT_ID}/ai/run/{model_id}"
+        )
+        try:
+            response = requests.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
+                    "Content-Type": "application/json"
+                },
+                json=payload,
+                timeout=(10, 90)
+            )
+        except requests.RequestException as exc:
+            raise RuntimeError(
+                f"Could not connect to Cloudflare Workers AI ({type(exc).__name__}). "
+                "Check the Render outbound connection and Cloudflare service status."
+            ) from exc
+
+        if response.status_code == 410:
+            provider_message = _cloudflare_error_message(response)
+            if model_id != CLOUDFLARE_FALLBACK_MODEL and model_index == 0:
+                print(
+                    f"Cloudflare model {model_id} returned HTTP 410 (deprecated). "
+                    f"Retrying with {CLOUDFLARE_FALLBACK_MODEL}. Provider: {provider_message}"
+                )
+                _active_cloudflare_model = CLOUDFLARE_FALLBACK_MODEL
+                continue
+            raise RuntimeError(
+                f"Cloudflare model {model_id} is deprecated or unavailable (HTTP 410). "
+                "Update CLOUDFLARE_MODEL and CLOUDFLARE_FALLBACK_MODEL in Render Environment. "
+                f"Provider: {provider_message}"
+            )
+
+        if response.status_code == 429:
+            raise RuntimeError(
+                "Cloudflare Workers AI rate limit or account capacity reached (HTTP 429). "
+                "Check your Workers AI usage and retry later."
+            )
+        if response.status_code == 401:
+            raise RuntimeError(
+                "Cloudflare rejected the API token (HTTP 401). Check CLOUDFLARE_API_TOKEN."
+            )
+        if response.status_code == 403:
+            raise RuntimeError(
+                "Cloudflare denied access to this model (HTTP 403). Check account permissions "
+                "and whether the selected model is enabled for this account."
+            )
+        if response.status_code == 404:
+            raise RuntimeError(
+                f"Cloudflare could not find model {model_id} (HTTP 404). "
+                "Check CLOUDFLARE_MODEL in Render Environment."
+            )
+        try:
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            provider_message = _cloudflare_error_message(response)
+            raise RuntimeError(
+                f"Cloudflare Workers AI returned HTTP {response.status_code}: {provider_message}"
+            ) from exc
+
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise RuntimeError("Cloudflare returned a non-JSON response.") from exc
+        result = data.get("result") or {}
+        answer = result.get("response") or result.get("output_text")
+        if not answer:
+            raise RuntimeError(
+                f"Cloudflare model {model_id} returned no answer. "
+                f"Response keys: {list(data.keys())}"
+            )
+        return answer.strip()
+
+    raise RuntimeError("Cloudflare AI fallback ended without a response. Check Render logs.")
 
 
 def _cloudflare_answer(question: str, retrieved):
