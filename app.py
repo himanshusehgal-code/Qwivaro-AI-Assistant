@@ -953,7 +953,7 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
                 @gr.render(inputs=faq_state)
                 def render_faq_question_buttons(items):
                     if items:
-                        gr.Markdown("**Click a question to place it in the chat box:**")
+                        gr.Markdown("**Click a question to ask Qwivaro instantly:**")
                         for item in items:
                             question = item.get("question", "")
                             gr.Button(question, variant="secondary", size="sm").click(
