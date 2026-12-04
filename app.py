@@ -45,6 +45,7 @@ _drive = None
 _drive_folder_id = os.getenv("GOOGLE_DRIVE_FOLDER_ID", "").strip()
 _service_account_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
 _drive_last_error = ""
+_faq_cache: dict[str, dict[str, Any]] = {}
 
 
 def _drive_client():
@@ -595,12 +596,26 @@ def _answer(question: str, source: str | None = None):
 
 def _generate_faqs(filename: str, count: int = FAQ_COUNT):
     filename = (filename or "").strip()
+    source_path = DOCS_DIR / filename
+    if not source_path.is_file():
+        return []
+    stat = source_path.stat()
+    signature = (stat.st_size, stat.st_mtime_ns)
+    cached = _faq_cache.get(filename)
+    if cached and cached.get("signature") == signature and cached.get("faqs"):
+        return cached["faqs"]
+
     chunks = [item for item in _chunks if item.get("source") == filename]
     if not chunks:
         return []
-    # FAQs use representative sections spanning the full document rather than only first pages.
-    stride = max(1, len(chunks) // 12)
-    selected = chunks[::stride][:12]
+    # Sample across the beginning, middle and end instead of over-weighting early pages.
+    if len(chunks) <= 12:
+        selected = chunks
+    else:
+        selected = [
+            chunks[round(i * (len(chunks) - 1) / 11)]
+            for i in range(12)
+        ]
     context = "\n\n".join(
         f"[Section {item['chunk_id']}]\n{item['text'][:1000]}" for item in selected
     )
@@ -617,12 +632,15 @@ def _generate_faqs(filename: str, count: int = FAQ_COUNT):
         match = re.search(r"\{.*\}", raw, flags=re.S)
         payload = json.loads(match.group(0)) if match else {}
         faqs = payload.get("faqs", [])
-        return [
+        cleaned = [
             {"question": str(x.get("question", "")).strip(),
              "answer": str(x.get("answer", "")).strip()}
             for x in faqs[:count]
             if isinstance(x, dict) and x.get("question") and x.get("answer")
         ]
+        if cleaned:
+            _faq_cache[filename] = {"signature": signature, "faqs": cleaned}
+        return cleaned
     except Exception as exc:
         print(f"FAQ generation failed for {filename}: {exc}")
         return []
@@ -726,16 +744,59 @@ def _delete_document(filename):
     return f"Deleted {filename} and rebuilt the index.", _documents_table()
 
 
+def _load_chunks():
+    global _chunks
+    if CHUNKS_PATH.exists():
+        try:
+            cached_chunks = json.loads(CHUNKS_PATH.read_text(encoding="utf-8"))
+            _chunks = cached_chunks if isinstance(cached_chunks, list) else []
+        except Exception as exc:
+            _chunks = []
+            print(f"Could not restore saved search index: {exc}")
+    else:
+        _chunks = []
+
+
+def _index_needs_rebuild(drive_changed=False):
+    if drive_changed:
+        return True
+    if not CHUNKS_PATH.exists() or not MANIFEST_PATH.exists():
+        return any(
+            p.is_file() and p.suffix.lower() in ALLOWED_EXTENSIONS
+            for p in DOCS_DIR.iterdir()
+        )
+    manifest_by_name = {
+        row.get("name"): row for row in _manifest.get("files", [])
+        if row.get("name")
+    }
+    local_files = {
+        p.name: p for p in DOCS_DIR.iterdir()
+        if p.is_file() and p.suffix.lower() in ALLOWED_EXTENSIONS
+    }
+    if set(local_files) != set(manifest_by_name):
+        return True
+    for name, path in local_files.items():
+        if manifest_by_name[name].get("size_bytes") != path.stat().st_size:
+            return True
+    return False
+
+
 def _refresh_from_drive(progress=None):
     with _lock:
-        _sync_from_drive(progress=progress)
+        drive_changed = _sync_from_drive(progress=progress)
         sync_error = _drive_last_error
         _load_manifest()
-        # Always rebuild after sync so previously saved but stale/incomplete indexes are repaired.
-        _build_index(progress=progress)
+        _load_chunks()
+        if _index_needs_rebuild(drive_changed=drive_changed):
+            _build_index(progress=progress)
+            index_action = "Rebuilt the document index"
+        else:
+            index_action = "Restored and verified the saved document index"
+            if progress is not None:
+                progress(1.0, desc=f"Knowledge base ready: {len(_chunks)} searchable sections.")
         message = (
-            f"Drive sync complete. Indexed {len(_chunks)} sections across "
-            f"{len(_manifest.get('files', []))} documents."
+            f"Drive sync complete. {index_action}: {len(_chunks)} searchable sections "
+            f"across {len(_manifest.get('files', []))} documents."
         )
         if sync_error:
             message += "\nDrive warning: " + sync_error
@@ -743,35 +804,10 @@ def _refresh_from_drive(progress=None):
 
 
 def _initialise():
-    """Restore cached index quickly; rebuild if local source files are newer or missing from cache."""
-    global _chunks
+    """Load local cache only; remote Drive sync runs after the chat UI has rendered."""
     with _lock:
-        drive_changed = _sync_from_drive()
         _load_manifest()
-        if CHUNKS_PATH.exists():
-            try:
-                cached_chunks = json.loads(CHUNKS_PATH.read_text(encoding="utf-8"))
-                _chunks = cached_chunks if isinstance(cached_chunks, list) else []
-            except Exception as exc:
-                _chunks = []
-                print(f"Could not restore saved search index: {exc}")
-        files = [
-            p for p in DOCS_DIR.iterdir()
-            if p.is_file() and p.suffix.lower() in ALLOWED_EXTENSIONS
-        ]
-        indexed_names = {item.get("name") for item in _manifest.get("files", [])}
-        indexed_sizes = {
-            item.get("name"): item.get("size_bytes") for item in _manifest.get("files", [])
-        }
-        needs_rebuild = drive_changed or not CHUNKS_PATH.exists() or not _chunks
-        if not needs_rebuild:
-            for path in files:
-                if path.name not in indexed_names or indexed_sizes.get(path.name) != path.stat().st_size:
-                    needs_rebuild = True
-                    break
-        if needs_rebuild and files:
-            print("Rebuilding document index because source files and saved index differ.")
-            _build_index()
+        _load_chunks()
 
 
 def _chat(message, history, selected_document):
@@ -960,6 +996,12 @@ with gr.Blocks(title=APP_TITLE, theme=gr.themes.Soft(primary_hue="purple"), css=
         show_progress="full"
     ).then(lambda: None, outputs=[upload_input])
     refresh_button.click(
+        admin_refresh,
+        inputs=[],
+        outputs=[upload_status, admin_documents, documents_state],
+        show_progress="full"
+    )
+    demo.load(
         admin_refresh,
         inputs=[],
         outputs=[upload_status, admin_documents, documents_state],
