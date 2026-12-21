@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "whatismysop-chatbot",
+  "name": "whatismysop",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-19",
   "assets": {
@@ -12,15 +12,23 @@
     {
       "binding": "DB",
       "database_name": "whatismysop-db",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "f894d3b0-7243-41d3-966a-16c88b2744f4",
       "migrations_dir": "migrations"
     }
   ],
   "r2_buckets": [
-    { "binding": "DOCUMENTS", "bucket_name": "whatismysop-documents" }
+    {
+      "binding": "DOCUMENTS",
+      "bucket_name": "whatismysop-documents"
+    }
   ],
   "vectorize": [
-    { "binding": "SOP_INDEX", "index_name": "whatismysop-sop-index" }
+    {
+      "binding": "SOP_INDEX",
+      "index_name": "whatismysop-sop-index"
+    }
   ],
-  "ai": { "binding": "AI" }
+  "ai": {
+    "binding": "AI"
+  }
 }
