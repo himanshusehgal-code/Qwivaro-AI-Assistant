@@ -26,7 +26,7 @@ The `whatismysop-production-build` branch contains an in-progress rebuild. It is
 - Set `SUPER_ADMIN_USERNAME` and `SUPER_ADMIN_PASSWORD` as Worker secrets. Never commit credentials.
 - Configure `CORS_ORIGINS` with exact trusted origins.
 - Enable R2 and bind the `DOCUMENTS` bucket before enabling file uploads.
-- Apply `migrations/0003_existing_cloudflare_schema.sql` only after taking a D1 backup and verifying the live schema. It is an additive compatibility migration for the existing deployed database, not a fresh-database migration.
+- Apply `ops/0003_existing_cloudflare_schema.sql` only after taking a D1 backup and verifying the live schema. It is an additive compatibility migration for the existing deployed database, not a fresh-database migration.
 - Add a document extraction pipeline for PDF, DOCX and video transcripts; do not mark a document as indexed until text extraction and indexing have succeeded.
 - Validate workspace, department and user-document permissions server-side for every retrieval.
 - Run automated auth, tenant-isolation, permission, upload, retrieval, widget-domain and multilingual tests before production rollout.
