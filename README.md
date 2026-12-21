@@ -1,92 +1,81 @@
-# Qwivaro AI Assistant — Free/Open-Source Starter
+# WhatIsMySOP — Company SOP Chatbot
 
-A document-grounded ERP assistant built with Python, Qwen, Gradio, Sentence Transformers and FAISS.
+WhatIsMySOP helps employees find and follow approved company Standard Operating Procedures (SOPs). Ask a question in everyday language and get a practical answer grounded in the uploaded SOP library, with source filenames.
 
-## Features
+## Product focus
 
-- Chat interface for ERP manuals.
-- Admin tab to add PDF, DOCX and TXT documents.
-- Semantic retrieval with source filenames.
-- Delete a document and rebuild the index.
-- Google Drive persistence for source files, FAISS index, chunks and manifest.
-- Local-storage fallback for development.
+- SOP-first conversational assistant for employees.
+- Step-by-step process guidance based only on retrieved SOP content.
+- Answers can organize supported information into purpose, prerequisites, steps, responsible role, checks, exceptions and escalation.
+- If the SOP library does not support an answer, the assistant must say so rather than inventing a procedure.
+- Answers include the source document filenames used.
+- Admin knowledge-base workflow to upload, view, sync and delete PDF, DOCX and TXT SOP documents.
 
-> This is a starter project, not a secured production ERP application. Add authentication/access controls before publishing the Admin tab publicly. Do not upload confidential company documents until you have reviewed access and storage permissions.
+## Current technical architecture
 
-## 1. Run in Google Colab
+- Python application with Gradio UI.
+- Local document text extraction using pypdf and python-docx.
+- Lightweight keyword-based retrieval over indexed text chunks.
+- Cloudflare Workers AI for answer generation (configured model defaults to `@cf/meta/llama-3.2-1b-instruct`).
+- Optional Google Drive persistence for source documents and index metadata.
+- Local filesystem storage for development.
 
-1. Open a new Colab notebook.
-2. Upload/extract this project ZIP, or copy `app.py` and `requirements.txt` into the notebook environment.
-3. Install dependencies:
+> Important: the current implementation uses keyword retrieval. It does not currently use Qwen, Sentence Transformers, FAISS, SQL Server, or a live ERP database connection. Those can be considered as later architecture upgrades if required.
 
-```python
-!pip install -r requirements.txt
+## Run locally
+
+1. Install Python 3.10+.
+2. Install dependencies:
+
+```bash
+pip install -r requirements.txt
 ```
 
-4. For Google Drive persistence in Colab, the simplest development option is to mount Drive and set `DATA_DIR` to a folder in your Drive **before** importing/running the app. Example:
+3. Configure Cloudflare Workers AI environment variables:
 
-```python
-from google.colab import drive
-drive.mount('/content/drive')
-import os
-os.environ["DATA_DIR"] = "/content/drive/MyDrive/QwivaroAI/data"
+- `CLOUDFLARE_ACCOUNT_ID`
+- `CLOUDFLARE_API_TOKEN`
+- Optional: `CLOUDFLARE_MODEL`
+
+4. Start the app:
+
+```bash
+python app.py
 ```
 
-5. Run:
+The Gradio app listens on port `7860` by default, or the port supplied through `PORT`.
 
-```python
-!python app.py
-```
+## Google Drive persistence
 
-Colab runtimes are temporary. Mounting Drive preserves files, but does not make Colab a reliable permanent public server. If you use the app in Colab, access the Gradio interface through the URL printed by Gradio; this starter defaults to `share=False`, so for temporary Colab access you can change the launch line to `share=True`. A temporary share URL is not production hosting.
+To persist SOP files and the generated index across restarts:
 
-## 2. Google Drive persistence for hosted deployment
-
-For deployment outside Colab, this project uses the Google Drive API with a Google Cloud service account. This avoids asking the end user to upload all old documents after a restart.
-
-1. Create a Google Cloud project and enable **Google Drive API**.
+1. Enable Google Drive API in a Google Cloud project.
 2. Create a service account and generate a JSON key.
-3. Create a folder in Google Drive for the knowledge base.
-4. Share that folder with the service account's `client_email` as **Editor**.
-5. Copy the folder ID from its URL.
-6. In your hosting provider's secret/environment-variable settings, set:
-   - `GOOGLE_DRIVE_FOLDER_ID` = the Drive folder ID
-   - `GOOGLE_SERVICE_ACCOUNT_JSON` = the full contents of the service-account JSON key as one secret value
-7. Deploy `app.py` with the requirements in `requirements.txt`.
+3. Create a Google Drive folder for the SOP library.
+4. Share that folder with the service account email as Editor.
+5. Configure these environment variables in the hosting platform:
 
-The app stores originals in Drive with names prefixed `doc__` and keeps `qwivaro_faiss.index`, `qwivaro_chunks.json`, and `qwivaro_manifest.json` in the same folder. Do not commit the service-account JSON key to GitHub/Bitbucket.
+- `GOOGLE_DRIVE_FOLDER_ID` — the Drive folder ID.
+- `GOOGLE_SERVICE_ACCOUNT_JSON` — the full service-account JSON key as a secret value.
 
-**Google Drive API note:** Drive storage itself has no per-request API charge for ordinary use, but Google quotas and account storage limits apply. Google Cloud may ask you to configure billing for some project services even though this app does not call a paid LLM API.
+Never commit service-account credentials or API tokens to the repository.
 
-## 3. Deploy on Hugging Face Spaces (free-tier availability/limits apply)
+## Hosting
 
-1. Create a Gradio Space at https://huggingface.co/new-space and choose Gradio.
-2. Upload `app.py` and `requirements.txt` (and this README if desired).
-3. In Space Settings → Variables and secrets, add `GOOGLE_DRIVE_FOLDER_ID` and secret `GOOGLE_SERVICE_ACCOUNT_JSON`.
-4. Space will install requirements and launch the Gradio app.
+The app can run on a Python host such as Render or another platform that supports a persistent disk or configured Google Drive storage. Set the required environment variables in the host's secret settings and deploy the repository's `main` branch.
 
-This model is loaded on the host at runtime. The `Qwen/Qwen2.5-1.5B-Instruct` model may be slow or may exceed memory limits on free CPU hardware. If it fails, use a smaller compatible model or a host with more RAM/GPU. Free hardware and storage quotas can change. Keep the Admin tab private or add authentication before using it with real documents.
+## Security — required before production
 
-## 4. Model settings
+- The Admin/SOP Library tab is not password-protected in the current starter. Do not expose it publicly with confidential SOPs until authentication and role-based access are implemented.
+- Restrict document upload, deletion and library synchronization to authorized administrators.
+- Keep Cloudflare and Google service-account credentials in hosting secrets only.
+- Review document permissions, retention, backups and access logging before using internal company policies.
+- Treat retrieved document text as reference material; it must never override the assistant's safety and grounding rules.
 
-Defaults:
-- LLM: `Qwen/Qwen2.5-1.5B-Instruct`
-- Embeddings: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`
+## Current limitations and next steps
 
-You can override them with `MODEL_NAME` and `EMBEDDING_MODEL` environment variables, but choose models compatible with the available memory.
-
-## 5. How adding/deleting documents works
-
-- Upload: the original file is saved; the app extracts text and rebuilds the FAISS index using all current documents; the new index and metadata are synced to Drive.
-- Duplicate filename: skipped to avoid accidental replacement. Delete the old file before uploading a replacement.
-- Delete: removes the original from local storage and Drive, then rebuilds and saves the index.
-- Startup: the app downloads saved index/metadata and source documents from Drive.
-
-## 6. Important limitations / security
-
-- The Admin tab is not password-protected in this starter. Do not deploy it publicly for real company use until you add authentication or restrict access.
-- The app retrieves document excerpts; it does not access live SQL Server or Google Sheets business data.
-- Scanned PDFs may need OCR; this version extracts selectable PDF text only.
-- FAISS search is in-memory during each running process. Drive files are the persistent copy.
-- Google Drive file permissions are controlled by the account/folder owner and service account sharing.
-- Do not use this starter for sensitive data without reviewing security, retention, backups and access control.
+- Scanned PDFs require OCR; current extraction handles selectable PDF text.
+- Retrieval is keyword-based and may miss semantically related wording.
+- No tenant/workspace separation or employee login is implemented yet.
+- No SQL Server/live business data integration is implemented.
+- Production roadmap: secure admin login and roles, organization/workspace separation, SOP versioning and approval status, better semantic retrieval, feedback/reporting, and audit logs.
