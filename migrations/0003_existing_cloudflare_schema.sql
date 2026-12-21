@@ -9,7 +9,7 @@ ALTER TABLE users ADD COLUMN full_name TEXT;
 ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE';
 ALTER TABLE users ADD COLUMN preferred_theme TEXT NOT NULL DEFAULT 'light';
 ALTER TABLE users ADD COLUMN preferred_language TEXT NOT NULL DEFAULT 'en';
-UPDATE users SET username=lower(substr(email,1,instr(email,'@')-1)) WHERE username IS NULL;
+UPDATE users SET username=lower(email) WHERE username IS NULL;
 UPDATE users SET full_name=coalesce(nullif(name,''),email) WHERE full_name IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_workspace_username ON users(workspace_id,username);
 ALTER TABLE departments ADD COLUMN description TEXT;
